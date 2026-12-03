@@ -171,7 +171,10 @@ tfoot td{background:var(--pink-pale);font-weight:600;color:var(--ink-strong);bor
 }
 /* custom deal breakdown */
 .cmp-lines{margin-top:7px;display:grid;gap:4px;max-width:520px}
-.cmp-line{display:flex;justify-content:space-between;gap:14px;font-size:12.5px;color:var(--ink-muted)}
+.cmp-line{display:flex;justify-content:space-between;gap:14px;font-size:12.5px;color:var(--ink-muted);align-items:flex-start}
+.cmp-wk{display:block;font-size:11px;color:var(--indigo);margin-top:2px}
+.cmp-tot{margin-top:5px;padding-top:5px;border-top:1px solid var(--line-light);color:var(--ink-strong);font-weight:600}
+.per-fmt{font-size:11.5px;color:var(--ink-muted);font-style:italic}
 .cmp-line b{color:var(--ink-body);font-weight:600;white-space:nowrap}
 .cmp-line em{font-style:normal;color:var(--indigo-soft)}
 
@@ -214,9 +217,12 @@ tfoot td{background:var(--pink-pale);font-weight:600;color:var(--ink-strong);bor
 .sent b{display:block;margin-bottom:3px}
 
 /* show facts */
-.factbtn{background:none;border:1px solid #B9AEE0;border-radius:7px;width:26px;height:26px;
-  display:grid;place-items:center;padding:0;color:var(--indigo);flex-shrink:0;cursor:pointer}
+.factbtn{margin-left:auto;background:var(--white);border:1px solid var(--indigo);border-radius:8px;
+  display:inline-flex;align-items:center;gap:7px;padding:7px 14px;color:var(--indigo);
+  font:inherit;font-size:13px;font-weight:600;cursor:pointer;flex-shrink:0}
 .factbtn:hover{background:var(--pink-pale)}
+.factbtn[aria-expanded="true"]{background:var(--pink-pale)}
+@media (max-width:700px){.factbtn{margin-left:0;width:100%;justify-content:center}}
 .factbtn svg{transition:transform .15s ease}
 .factbtn[aria-expanded="true"] svg{transform:rotate(180deg)}
 .factwrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s cubic-bezier(.4,0,.2,1)}
@@ -299,13 +305,6 @@ td.factcell{padding:0 16px;border-bottom:1px solid var(--line-light);background:
       </div>
       <div class="edit-bar" id="edit-bar" style="display:none"></div>
       <div class="totals" id="totals"></div>
-      <div class="viewbar">
-        <div class="seg" role="group" aria-label="View">
-          <button data-v="table">Table</button>
-          <button data-v="cards">Cards</button>
-          <button data-v="list">List</button>
-        </div>
-      </div>
       <div id="table"></div>
       <div class="note" id="note"></div>
     </div>
@@ -328,9 +327,9 @@ td.factcell{padding:0 16px;border-bottom:1px solid var(--line-light);background:
    ───────────────────────────────────────────────────────────── */
 /* Make webhook that RECEIVES the advertiser's approvals and change requests.
    Leave empty and the buttons still work, but nothing is sent. */
-const RESPONSE_URL = "https://hook.us1.make.com/vethygxrcaheajrm3g5foj2isedsgnfp";
+const RESPONSE_URL = "";
 
-const CARD_URL = "https://hook.us1.make.com/7lvrd0sr5rcy96oc6xfolybajaktby45";   /* Make webhook: takes ?code=… and returns that one rate card */
+const CARD_URL = "";   /* Make webhook: takes ?code=… and returns that one rate card */
 
 /* Offerings from the ratecard workbook. A card may send its own list
    as card.offerings; otherwise these are used. */
@@ -443,7 +442,8 @@ function decisionHTML(s) {
       : d.choice === "changes"
         ? `<span class="decided chg">Changes requested</span>`
         : `<span class="dec-lab">No answer sent for this show</span>`}
-      ${d.note ? `<span class="dec-lab">— “${esc(d.note)}”</span>` : ""}</div>`;
+      ${d.note ? `<span class="dec-lab">— “${esc(d.note)}”</span>` : ""}
+      ${factToggleHTML(s)}</div>`;
   }
   return `<div class="dec">
       <span class="dec-lab">This show:</span>
@@ -452,6 +452,7 @@ function decisionHTML(s) {
       <button class="dec-btn chg ${d.choice === "changes" ? "on" : ""}" data-dec="changes" data-show="${esc(s.name)}">
         Suggest changes</button>
       ${d.choice ? `<button class="dec-clear" data-dec="clear" data-show="${esc(s.name)}">Undo</button>` : ""}
+      ${factToggleHTML(s)}
     </div>
     ${d.choice === "changes" ? `<textarea class="dec-note" data-note="${esc(s.name)}"
       placeholder="What would you like changed? Rate, flight weeks, type of ad…">${esc(d.note)}</textarea>` : ""}`;
@@ -488,10 +489,12 @@ function respBarHTML() {
 
 const RESP_CONTACT = { name: "", email: "" };
 
+/* A labelled button, not a bare chevron: reviewers were missing the icon and
+   never seeing the audience detail underneath. */
 function factToggleHTML(s) {
   const open = FACTS_OPEN.has(s.name);
-  return `<button class="factbtn" data-facts="${esc(s.name)}" aria-expanded="${open}"
-    aria-label="${open ? "Hide" : "Show"} details for ${esc(s.name)}">${factChev}</button>`;
+  return `<button class="factbtn" data-facts="${esc(s.name)}" aria-expanded="${open}">
+    <span>${open ? "Hide Show Details" : "View Show Details"}</span>${factChev}</button>`;
 }
 
 function factPanelHTML(s) {
@@ -511,11 +514,19 @@ function artHTML(s) {
 function componentsHTML(s) {
   const c = s.components || [];
   if (!c.length) return "";
-  return `<div class="cmp-lines">${c.map(x => `<div class="cmp-line">
+  const total = c.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  return `<div class="cmp-lines">${c.map(x => {
+    const wk = x.weeksDisplay || (Array.isArray(x.weeks) ? x.weeks.map(w => fmtWeek(w)).join(", ") : "");
+    return `<div class="cmp-line">
       <span>${x.quantity}× ${esc(x.format)}
         <em>${x.pricedBy === "Flat fee" ? fmtMoney(x.unitPrice) + " each" : fmtMoney(x.unitPrice) + " CPM"}</em>
-        ${x.note ? `<em>· ${esc(x.note)}</em>` : ""}</span>
-      <b>${fmtMoney(x.amount)}</b></div>`).join("")}</div>`;
+        ${x.impressions ? `<em>· ${fmtNum(x.impressions)} ${esc(x.impressionsBasis || "")}</em>` : ""}
+        ${x.note ? `<em>· ${esc(x.note)}</em>` : ""}
+        ${wk ? `<span class="cmp-wk">${esc(wk)}</span>` : ""}</span>
+      <b>${fmtMoney(x.amount)}</b></div>`;
+  }).join("")}
+    ${c.length > 1 ? `<div class="cmp-line cmp-tot"><span>Package total</span><b>${fmtMoney(total)}</b></div>` : ""}
+  </div>`;
 }
 
 /* rate = downloads × CPM ÷ 1000, the same formula as the ratecard workbook */
@@ -526,7 +537,6 @@ const rateOf = s => (s.rate !== undefined && s.rate !== null)
     : (Number(s.downloads) || 0) * (Number(s.cpm) || 0) / 1000;
 
 let CARD = null;
-let VIEW = "table";
 let LAST_CODE = "";
 
 function render(card) {
@@ -562,11 +572,16 @@ function render(card) {
     `Enter the access code we sent you to view the rate card for ${card.brand || "your brand"}.`;
 
   const totalRate = shows.reduce((a, s) => a + rateOf(s), 0);
-  const totalReach = shows.reduce((a, s) => a + (Number(s.downloads) || 0), 0);
+  const reachOf = s => (s.components || []).length
+    ? s.components.reduce((a, c) => a + (Number(c.impressions) || 0), 0)
+    : (Number(s.downloads) || 0);
+  const totalReach = shows.reduce((a, s) => a + reachOf(s), 0);
+  const anyCustom = shows.some(s => (s.components || []).length);
 
   document.getElementById("totals").innerHTML = `
     <div class="tot"><b>${shows.length}</b><span>show${shows.length === 1 ? "" : "s"} interested</span></div>
-    <div class="tot"><b>${fmtNum(totalReach)}</b><span>combined audience per episode</span></div>
+    <div class="tot"><b>${fmtNum(totalReach)}</b><span>combined impressions${
+      anyCustom ? "<br>across all formats" : " per episode"}</span></div>
     <div class="tot headline"><b>${fmtMoney(totalRate)}</b><span>total if you take every show</span></div>`;
 
   const anyEdited = shows.some(s => Number(s.downloads) !== s.baseDownloads ||
@@ -580,38 +595,37 @@ function render(card) {
        <button id="reset-vals"${anyEdited ? "" : " disabled"}>Reset to defaults</button>` : "";
   document.getElementById("edit-bar").style.display = editable ? "flex" : "none";
 
-  document.querySelectorAll("[data-v]").forEach(b =>
-    b.setAttribute("aria-pressed", String(b.dataset.v === VIEW)));
-
-  if (VIEW !== "table") {
-    document.getElementById("table").innerHTML =
-      VIEW === "cards" ? cardsHTML(shows, showCpm, totalRate) : rowsHTML(shows, showCpm, totalRate);
-    return;
-  }
-
   document.getElementById("table").innerHTML = `<div class="table-wrap"><table>
     <thead><tr>
       <th>Show</th><th>Offering</th><th>Flight weeks</th>
-      <th class="num">Audience / episode</th>
+      <th class="num">Impressions</th>
       ${showCpm ? `<th class="num">CPM</th>` : ""}
       <th class="num">Rate</th>
     </tr></thead>
     <tbody>${shows.map(s => `<tr>
-      <td><div class="show-cell">${factToggleHTML(s)}${artHTML(s)}<div>
+      <td><div class="show-cell">${artHTML(s)}<div>
         <div class="show-name">${esc(s.name)}</div>
         ${s.hosts || s.genre ? `<div class="show-sub">${esc([s.genre, s.hosts].filter(Boolean).join(" · "))}</div>` : ""}
       </div></div></td>
-      <td>${editable
+      <td>${(s.components || []).length ? componentsHTML(s) : editable
         ? `<select class="offer-sel" data-edit="offering" data-i="${s.idx}" aria-label="Offering for ${esc(s.name)}">
              ${offerings.map(o => `<option${o === (s.offering || "To be agreed") ? " selected" : ""}>${esc(o)}</option>`).join("")}
            </select>`
-        : `<span class="offer">${esc(s.offering || "To be agreed")}</span>${componentsHTML(s)}`}</td>
-      <td>${editable ? weekPickerHTML(s, weekOptions) : weekListHTML(s)}</td>
-      <td class="num">${editable
+        : (s.components || []).length
+          ? componentsHTML(s)
+          : `<span class="offer">${esc(s.offering || "To be agreed")}</span>`}</td>
+      <td>${(s.components || []).length
+        ? `<span class="per-fmt" title="Each format runs its own weeks — see the breakdown under Offering">Per format</span>`
+        : editable ? weekPickerHTML(s, weekOptions) : weekListHTML(s)}</td>
+      <td class="num">${(s.components || []).length
+        ? `<span class="per-fmt" title="Impressions are listed against each format">—</span>`
+        : editable
         ? `<input class="cell-in" type="number" min="0" step="500" value="${Number(s.downloads) || 0}"
-             data-edit="downloads" data-i="${s.idx}" aria-label="Downloads for ${esc(s.name)}">`
-        : fmtNum(s.downloads)}${!editable && Number(s.downloads) !== s.baseDownloads ? `<span class="edited-dot"></span>` : ""}</td>
-      ${showCpm ? `<td class="num">${editable
+             data-edit="downloads" data-i="${s.idx}" aria-label="Impressions for ${esc(s.name)}">`
+        : fmtNum(s.downloads)}${!editable && !(s.components || []).length && Number(s.downloads) !== s.baseDownloads ? `<span class="edited-dot"></span>` : ""}</td>
+      ${showCpm ? `<td class="num">${(s.components || []).length
+        ? `<span class="per-fmt" title="Each format is priced separately">—</span>`
+        : editable
         ? `<input class="cell-in" type="number" min="0" step="1" value="${Number(s.cpm) || 0}"
              data-edit="cpm" data-i="${s.idx}" aria-label="CPM for ${esc(s.name)}">`
         : fmtMoney(s.cpm)}</td>` : ""}
@@ -677,41 +691,7 @@ function weekListHTML(s) {
     : `<div class="wk-list none">To be agreed</div>`;
 }
 
-/* Cards and List are read-only presentations — editing stays in the table,
-   where the inputs line up in columns. */
-function cardsHTML(shows, showCpm, total) {
-  return `<div class="cards">${shows.map(s => `<article class="showcard">
-      <div class="top">${artHTML(s)}<div style="flex:1;min-width:0">
-        <div class="nm">${esc(s.name)}</div>
-        ${s.genre || s.hosts ? `<div class="sub">${esc([s.genre, s.hosts].filter(Boolean).join(" · "))}</div>` : ""}
-      </div>${factToggleHTML(s)}</div>
-      <div class="row" style="align-items:flex-start"><span>Offering</span>
-        <b style="text-align:right">${esc(s.offering || "To be agreed")}</b></div>
-      ${componentsHTML(s)}
-      <div class="row"><span>Flight weeks</span><b>${esc(weekText(s) || "To be agreed")}</b></div>
-      <div class="row"><span>Audience / episode</span><b>${fmtNum(s.downloads)}</b></div>
-      ${showCpm ? `<div class="row"><span>CPM</span><b>${fmtMoney(s.cpm)}</b></div>` : ""}
-      <div class="price"><span>Rate</span><b>${fmtMoney(rateOf(s))}</b></div>
-      ${decisionHTML(s)}${factPanelHTML(s)}
-    </article>`).join("")}</div>
-    <div class="rows-total" style="margin-top:14px">
-      <span>Total if you take every show</span><b>${fmtMoney(total)}</b></div>` + respBarHTML();
-}
 
-function rowsHTML(shows, showCpm, total) {
-  return `<div class="rows">${shows.map(s => `<div class="showrow">
-      <div style="display:flex;gap:12px;align-items:center;min-width:0">${factToggleHTML(s)}${artHTML(s)}<div>
-        <div class="nm">${esc(s.name)}</div>
-        ${s.genre || s.hosts ? `<div class="sub">${esc([s.genre, s.hosts].filter(Boolean).join(" · "))}</div>` : ""}
-      </div></div>
-      <div class="mid">${esc(s.offering || "To be agreed")}${componentsHTML(s)}<br>
-        <b>${fmtNum(s.downloads)}</b> per episode${showCpm ? ` · <b>${fmtMoney(s.cpm)}</b> CPM` : ""}
-        ${weekText(s) ? `<br>Weeks: ${esc(weekText(s))}` : ""}</div>
-      <div class="amt">${fmtMoney(rateOf(s))}</div>
-      <div style="grid-column:1/-1">${decisionHTML(s)}${factPanelHTML(s)}</div>
-    </div>`).join("")}
-    <div class="rows-total"><span>Total if you take every show</span><b>${fmtMoney(total)}</b></div></div>` + respBarHTML();
-}
 
 /* Editing recalculates in place; redrawing would steal focus mid-keystroke. */
 function recalc() {
@@ -927,6 +907,9 @@ document.addEventListener("click", e => {
     const open = !FACTS_OPEN.has(name);
     open ? FACTS_OPEN.add(name) : FACTS_OPEN.delete(name);
     ft.setAttribute("aria-expanded", String(open));
+    /* the panel animates rather than re-rendering, so the label is swapped here */
+    const lab = ft.querySelector("span");
+    if (lab) lab.textContent = open ? "Hide Show Details" : "View Show Details";
     const wrap = document.querySelector(`[data-factbody="${CSS.escape(name)}"]`);
     if (wrap) {
       const inner = wrap.querySelector(".factinner");
@@ -962,10 +945,6 @@ document.addEventListener("click", e => {
   });
   if (tog) { tog.parentElement.classList.toggle("open"); return; }
 
-  const b = e.target.closest("[data-v]");
-  if (!b || !CARD) return;
-  VIEW = b.dataset.v;
-  render(CARD);
 });
 
 document.getElementById("unlock").addEventListener("click", unlock);
