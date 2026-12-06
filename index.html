@@ -327,9 +327,9 @@ td.factcell{padding:0 16px;border-bottom:1px solid var(--line-light);background:
    ───────────────────────────────────────────────────────────── */
 /* Make webhook that RECEIVES the advertiser's approvals and change requests.
    Leave empty and the buttons still work, but nothing is sent. */
-const RESPONSE_URL = "https://hook.us1.make.com/vethygxrcaheajrm3g5foj2isedsgnfp";
+const RESPONSE_URL = "";
 
-const CARD_URL = "https://hook.us1.make.com/7lvrd0sr5rcy96oc6xfolybajaktby45";   /* Make webhook: takes ?code=… and returns that one rate card */
+const CARD_URL = "";   /* Make webhook: takes ?code=… and returns that one rate card */
 
 /* Offerings from the ratecard workbook. A card may send its own list
    as card.offerings; otherwise these are used. */
@@ -389,8 +389,31 @@ const factChev = `<svg width="13" height="13" viewBox="0 0 12 12" fill="none" ar
 const AGE_BANDS = { a18: "18–24", a25: "25–34", a35: "35–44", a45: "45–54", a55: "55+" };
 const FACTS_OPEN = new Set();
 
+const CARD_FACTS = {};
+
+/* A sheet cell holds text, so the facts usually arrive as a JSON string rather
+   than an object — and the key may keep the sheet's own header spelling.
+   Accept any of those shapes, and never let a malformed cell break the page. */
+function readFacts(s) {
+  let v = s.facts;
+  if (v == null) {
+    for (const k of Object.keys(s)) {
+      if (/^facts(\s*json)?$/i.test(k.replace(/[_-]/g, " ").trim())) { v = s[k]; break; }
+    }
+  }
+  if (v == null) return null;
+
+  /* unwrap a value that was JSON-encoded more than once */
+  for (let i = 0; i < 3 && typeof v === "string"; i++) {
+    const t = v.trim();
+    if (!t || t === "null" || t === "undefined") return null;
+    try { v = JSON.parse(t); } catch (e) { return null; }
+  }
+  return v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length ? v : null;
+}
+
 function factsHTML(name) {
-  const f = FACTS[name];
+  const f = CARD_FACTS[name] || FACTS[name];
   if (!f) return `<div class="facts"><p class="desc-txt">No further detail on file for this show.</p></div>`;
 
   const stats = [
@@ -572,6 +595,17 @@ function render(card) {
     `Enter the access code we sent you to view the rate card for ${card.brand || "your brand"}.`;
 
   const totalRate = shows.reduce((a, s) => a + rateOf(s), 0);
+  shows.forEach(s => {
+    const f = readFacts(s);
+    if (f) {
+      CARD_FACTS[s.name] = f;
+      /* the listen link rides along too */
+      if (f.itunes && !(FACTS[s.name] || {}).itunes) {
+        FACTS[s.name] = Object.assign({}, FACTS[s.name], { itunes: f.itunes });
+      }
+    }
+  });
+
   const reachOf = s => (s.components || []).length
     ? s.components.reduce((a, c) => a + (Number(c.impressions) || 0), 0)
     : (Number(s.downloads) || 0);
