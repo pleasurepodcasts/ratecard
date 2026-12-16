@@ -175,6 +175,8 @@ tfoot td{background:var(--pink-pale);font-weight:600;color:var(--ink-strong);bor
 .cmp-wk{display:block;font-size:11px;color:var(--indigo);margin-top:2px}
 .cmp-tot{margin-top:5px;padding-top:5px;border-top:1px solid var(--line-light);color:var(--ink-strong);font-weight:600}
 .per-fmt{font-size:11.5px;color:var(--ink-muted);font-style:italic}
+.factchip.link{text-decoration:none;cursor:pointer}
+.factchip.link:hover{border-color:var(--indigo-mid);background:var(--pink-pale)}
 .rate-disc{font-size:10px;font-weight:600;color:var(--ok,#1f7a4d);margin-top:2px;white-space:nowrap}
 .cpm-eff{font-size:10px;font-weight:600;color:var(--ok,#1f7a4d);margin-top:2px;white-space:nowrap}
 .cmp-line b{color:var(--ink-body);font-weight:600;white-space:nowrap}
@@ -329,9 +331,9 @@ td.factcell{padding:0 16px;border-bottom:1px solid var(--line-light);background:
    ───────────────────────────────────────────────────────────── */
 /* Make webhook that RECEIVES the advertiser's approvals and change requests.
    Leave empty and the buttons still work, but nothing is sent. */
-const RESPONSE_URL = "https://hook.us1.make.com/vethygxrcaheajrm3g5foj2isedsgnfp";
+const RESPONSE_URL = "";
 
-const CARD_URL = "https://hook.us1.make.com/7lvrd0sr5rcy96oc6xfolybajaktby45";   /* Make webhook: takes ?code=… and returns that one rate card */
+const CARD_URL = "";   /* Make webhook: takes ?code=… and returns that one rate card */
 
 /* Offerings from the ratecard workbook. A card may send its own list
    as card.offerings; otherwise these are used. */
@@ -435,9 +437,23 @@ function factsHTML(name) {
     [f.simulcast && /yes/i.test(f.simulcast) ? "Yes" : null, "Video simulcast"]
   ].filter(x => x[0]);
 
-  const soc = [[f.instagram, "Instagram"], [f.tiktok, "TikTok"], [f.youtube, "YouTube"]]
+  const soc = [[f.instagram, "Instagram"], [f.tiktok, "TikTok"], [f.youtube, "YouTube views"]]
     .filter(x => pos(x[0]) != null).map(([v, l]) =>
       `<span class="factchip">${l}: ${v >= 1000 ? Math.round(v / 1000) + "K" : v}</span>`).join("");
+
+  /* Profile links, kept apart from the counts. A handle is shown rather than
+     the whole URL — an advertiser wants something to click, not to read. */
+  const handleOf = (url, l) => {
+    const m = String(url).match(/@?([A-Za-z0-9._-]+)\/?$/);
+    return m ? "@" + m[1].replace(/^@/, "") : l;
+  };
+  const links = [[f.links && f.links.instagram, "Instagram"],
+                 [f.links && f.links.tiktok, "TikTok"],
+                 [f.links && f.links.youtube, "YouTube"]]
+    .filter(x => x[0] && /^https?:\/\//i.test(String(x[0]).trim()))
+    .map(([u, l]) => `<a class="factchip link" href="${esc(String(u).trim())}"
+      target="_blank" rel="noopener noreferrer">${l}: ${esc(handleOf(String(u).trim(), l))}</a>`)
+    .join("");
 
   const bands = f.ageBands
     ? Object.entries(f.ageBands)
@@ -449,7 +465,7 @@ function factsHTML(name) {
   const skew = pos(f.female) != null || pos(f.male) != null;
 
   /* everything was blank or zero — say so plainly rather than draw an empty box */
-  if (!f.description && !stats.length && !skew && !bands && !soc
+  if (!f.description && !stats.length && !skew && !bands && !soc && !links
       && !(f.clients || []).length && !f.itunes)
     return `<div class="facts"><p class="desc-txt">No further detail on file for this show.</p></div>`;
 
@@ -463,6 +479,7 @@ function factsHTML(name) {
         <span>${pos(f.male) != null ? f.male + "% men" : "—"}</span></div>` : ""}
     ${bands ? `<p class="factlab">Age breakdown</p><div class="factchips">${bands}</div>` : ""}
     ${soc ? `<p class="factlab">Social following</p><div class="factchips">${soc}</div>` : ""}
+    ${links ? `<p class="factlab">Find them on</p><div class="factchips">${links}</div>` : ""}
     ${(f.clients || []).length ? `<p class="factlab">Previous direct-response advertisers</p>
       <div class="factchips">${f.clients.slice(0, 14).map(c => `<span class="factchip">${esc(c)}</span>`).join("")}</div>` : ""}
     ${f.itunes ? `<a class="factlink" href="${esc(f.itunes)}" target="_blank" rel="noopener">Listen to the show</a>` : ""}
