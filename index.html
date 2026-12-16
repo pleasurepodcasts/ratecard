@@ -175,6 +175,8 @@ tfoot td{background:var(--pink-pale);font-weight:600;color:var(--ink-strong);bor
 .cmp-wk{display:block;font-size:11px;color:var(--indigo);margin-top:2px}
 .cmp-tot{margin-top:5px;padding-top:5px;border-top:1px solid var(--line-light);color:var(--ink-strong);font-weight:600}
 .per-fmt{font-size:11.5px;color:var(--ink-muted);font-style:italic}
+.rate-disc{font-size:10px;font-weight:600;color:var(--ok,#1f7a4d);margin-top:2px;white-space:nowrap}
+.cpm-eff{font-size:10px;font-weight:600;color:var(--ok,#1f7a4d);margin-top:2px;white-space:nowrap}
 .cmp-line b{color:var(--ink-body);font-weight:600;white-space:nowrap}
 .cmp-line em{font-style:normal;color:var(--indigo-soft)}
 
@@ -327,9 +329,9 @@ td.factcell{padding:0 16px;border-bottom:1px solid var(--line-light);background:
    ───────────────────────────────────────────────────────────── */
 /* Make webhook that RECEIVES the advertiser's approvals and change requests.
    Leave empty and the buttons still work, but nothing is sent. */
-const RESPONSE_URL = "https://hook.us1.make.com/vethygxrcaheajrm3g5foj2isedsgnfp";
+const RESPONSE_URL = "";
 
-const CARD_URL = "https://hook.us1.make.com/7lvrd0sr5rcy96oc6xfolybajaktby45";   /* Make webhook: takes ?code=… and returns that one rate card */
+const CARD_URL = "";   /* Make webhook: takes ?code=… and returns that one rate card */
 
 /* Offerings from the ratecard workbook. A card may send its own list
    as card.offerings; otherwise these are used. */
@@ -553,11 +555,37 @@ function componentsHTML(s) {
 }
 
 /* rate = downloads × CPM ÷ 1000, the same formula as the ratecard workbook */
-const rateOf = s => (s.rate !== undefined && s.rate !== null)
+/* A CPM buys one placement, so the rate multiplies by how many are bought —
+   the quantity, the same rule the planner prices on. */
+const qtyOf = s => Math.max(1, Number(s.quantity) || 1);
+
+/* On a custom deal the row's Quantity is only a summary — the total number of
+   placements across formats that may be mid-rolls, DAI and social all at once.
+   It must never be multiplied by the row's single CPM, which belongs to none of
+   them. Such a row prices from its own breakdown or not at all. */
+const isCustomRow = s => /custom deal/i.test(String(s.offering || ""));
+
+/* A package can carry its own discount — the name says so, and the card brings
+   the figure with it. The saved rate is already net; only a rate worked out
+   here needs it taken off. */
+const discOf = s => {
+  const m = /(\d+(?:\.\d+)?)\s*%\s*discount/i.exec(String(s.offering || ""));
+  const d = m ? Number(m[1]) : Number(s.discount) || 0;
+  return Math.min(100, Math.max(0, d));
+};
+
+/* what a thousand impressions actually costs once the discount is off */
+const effCpm = s => Math.round((Number(s.cpm) || 0) * (1 - discOf(s) / 100) * 100) / 100;
+
+const grossOf = s => (s.components || []).length
+  ? s.components.reduce((a, c) => a + (Number(c.amount) || 0), 0)
+  : isCustomRow(s)
+    ? 0
+    : (Number(s.downloads) || 0) * (Number(s.cpm) || 0) / 1000 * qtyOf(s);
+
+const rateOf = s => (s.rate !== undefined && s.rate !== null && s.rate !== "")
   ? Number(s.rate)
-  : (s.components || []).length
-    ? s.components.reduce((a, c) => a + (Number(c.amount) || 0), 0)
-    : (Number(s.downloads) || 0) * (Number(s.cpm) || 0) / 1000;
+  : Math.round((grossOf(s) * (1 - discOf(s) / 100)) * 100) / 100;
 
 let CARD = null;
 let LAST_CODE = "";
@@ -662,8 +690,18 @@ function render(card) {
         : editable
         ? `<input class="cell-in" type="number" min="0" step="1" value="${Number(s.cpm) || 0}"
              data-edit="cpm" data-i="${s.idx}" aria-label="CPM for ${esc(s.name)}">`
-        : fmtMoney(s.cpm)}</td>` : ""}
-      <td class="num rate" data-rate="${s.idx}">${fmtMoney(rateOf(s))}</td>
+        /* With a discount the headline figure is what they actually pay, so
+           impressions × CPM reconciles with the rate; the note keeps the
+           rate-card price visible so the saving is still legible. While a cell
+           is editable the box has to hold the real CPM, so the note flips. */
+        : fmtMoney(discOf(s) > 0 ? effCpm(s) : s.cpm)}${
+        discOf(s) > 0 && (Number(s.cpm) || 0) && !(s.components || []).length
+          ? editable
+            ? `<div class="cpm-eff">${fmtMoney(effCpm(s))} after ${discOf(s)}%</div>`
+            : `<div class="cpm-eff">${fmtMoney(s.cpm)} less ${discOf(s)}%</div>`
+          : ""}</td>` : ""}
+      <td class="num rate" data-rate="${s.idx}">${fmtMoney(rateOf(s))}${
+        discOf(s) > 0 ? `<div class="rate-disc">${discOf(s)}% discount applied</div>` : ""}</td>
     </tr>
     <tr><td class="factcell" colspan="${showCpm ? 6 : 5}">${decisionHTML(s)}${factPanelHTML(s)}</td></tr>`).join("")}</tbody>
     <tfoot><tr>
@@ -732,7 +770,8 @@ function recalc() {
   const shows = CARD.shows || [];
   shows.forEach(s => {
     const cell = document.querySelector(`[data-rate="${s.idx}"]`);
-    if (cell) cell.textContent = fmtMoney(rateOf(s));
+    if (cell) cell.innerHTML = fmtMoney(rateOf(s)) +
+      (discOf(s) > 0 ? `<div class="rate-disc">${discOf(s)}% discount applied</div>` : "");
   });
   const totalRate = shows.reduce((a, s) => a + rateOf(s), 0);
   const totalReach = shows.reduce((a, s) => a + (Number(s.downloads) || 0), 0);
@@ -756,6 +795,8 @@ document.addEventListener("input", e => {
   if (!t || !CARD) return;
   const s = CARD.shows[Number(t.dataset.i)];
   s[t.dataset.edit] = t.value === "" ? 0 : Number(t.value);
+  /* drop the figure the card was saved with, so the edit actually prices */
+  if (t.dataset.edit === "downloads" || t.dataset.edit === "cpm") s.rate = null;
   recalc();
 });
 
@@ -821,6 +862,11 @@ async function unlock() {
       if (!s.weeks && Array.isArray(s.flightWeeks)) s.weeks = s.flightWeeks;
       if (!s.weeksText && typeof s.flightWeeksDisplay === "string") s.weeksText = s.flightWeeksDisplay.trim();
       if (!s.weeksText && typeof s.flightWeeks === "string") s.weeksText = s.flightWeeks.trim();
+      /* the discount may arrive under the sheet's own column name */
+      if (s.discount === undefined) {
+        const k = Object.keys(s).find(x => /^disc(ount)?(percent)?$/i.test(x.replace(/[^a-z]/gi, "")));
+        if (k) s.discount = s[k];
+      }
     });
     card.editable = false;
     card.id = card.id || card.rateCardId || "";
