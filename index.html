@@ -329,9 +329,9 @@ td.factcell{padding:0 16px;border-bottom:1px solid var(--line-light);background:
    ───────────────────────────────────────────────────────────── */
 /* Make webhook that RECEIVES the advertiser's approvals and change requests.
    Leave empty and the buttons still work, but nothing is sent. */
-const RESPONSE_URL = "https://hook.us1.make.com/vethygxrcaheajrm3g5foj2isedsgnfp";
+const RESPONSE_URL = "";
 
-const CARD_URL = "https://hook.us1.make.com/7lvrd0sr5rcy96oc6xfolybajaktby45";   /* Make webhook: takes ?code=… and returns that one rate card */
+const CARD_URL = "";   /* Make webhook: takes ?code=… and returns that one rate card */
 
 /* Offerings from the ratecard workbook. A card may send its own list
    as card.offerings; otherwise these are used. */
@@ -418,9 +418,17 @@ function factsHTML(name) {
   const f = CARD_FACTS[name] || FACTS[name];
   if (!f) return `<div class="facts"><p class="desc-txt">No further detail on file for this show.</p></div>`;
 
+  /* A figure nobody has filled in tells an advertiser nothing, and a row of
+     "0%" reads as a show with no audience rather than a blank in the roster.
+     So a number only earns its place here if it is above zero. */
+  const pos = v => {
+    const n = Number(v);
+    return v !== "" && v != null && isFinite(n) && n > 0 ? n : null;
+  };
+
   const stats = [
-    [f.age, "Average age"],
-    [f.us != null ? f.us + "%" : null, "US audience"],
+    [pos(f.age), "Average age"],
+    [pos(f.us) != null ? pos(f.us) + "%" : null, "US audience"],
     [f.frequency, "Release schedule"],
     [f.releaseDay, "Release day"],
     [f.location, "Based in"],
@@ -428,21 +436,31 @@ function factsHTML(name) {
   ].filter(x => x[0]);
 
   const soc = [[f.instagram, "Instagram"], [f.tiktok, "TikTok"], [f.youtube, "YouTube"]]
-    .filter(x => x[0]).map(([v, l]) =>
+    .filter(x => pos(x[0]) != null).map(([v, l]) =>
       `<span class="factchip">${l}: ${v >= 1000 ? Math.round(v / 1000) + "K" : v}</span>`).join("");
 
   const bands = f.ageBands
-    ? Object.entries(f.ageBands).map(([k, v]) => `<span class="factchip">${AGE_BANDS[k]}: ${v}%</span>`).join("")
+    ? Object.entries(f.ageBands)
+        .filter(([, v]) => pos(v) != null)
+        .map(([k, v]) => `<span class="factchip">${AGE_BANDS[k]}: ${v}%</span>`).join("")
     : "";
+
+  /* a split needs both halves to mean anything */
+  const skew = pos(f.female) != null || pos(f.male) != null;
+
+  /* everything was blank or zero — say so plainly rather than draw an empty box */
+  if (!f.description && !stats.length && !skew && !bands && !soc
+      && !(f.clients || []).length && !f.itunes)
+    return `<div class="facts"><p class="desc-txt">No further detail on file for this show.</p></div>`;
 
   return `<div class="facts">
     ${f.description ? `<p class="desc-txt">${esc(f.description)}</p>` : ""}
     ${stats.length ? `<div class="factgrid">${stats.map(([v, l]) =>
       `<div class="fact"><b>${esc(String(v))}</b><span>${l}</span></div>`).join("")}</div>` : ""}
-    ${(f.female != null || f.male != null) ? `
-      <div class="skewbar"><i class="skew-f" style="width:${f.female || 0}%"></i><i class="skew-m" style="width:${f.male || 0}%"></i></div>
-      <div class="skewlab"><span>${f.female != null ? f.female + "% women" : "—"}</span>
-        <span>${f.male != null ? f.male + "% men" : "—"}</span></div>` : ""}
+    ${skew ? `
+      <div class="skewbar"><i class="skew-f" style="width:${pos(f.female) || 0}%"></i><i class="skew-m" style="width:${pos(f.male) || 0}%"></i></div>
+      <div class="skewlab"><span>${pos(f.female) != null ? f.female + "% women" : "—"}</span>
+        <span>${pos(f.male) != null ? f.male + "% men" : "—"}</span></div>` : ""}
     ${bands ? `<p class="factlab">Age breakdown</p><div class="factchips">${bands}</div>` : ""}
     ${soc ? `<p class="factlab">Social following</p><div class="factchips">${soc}</div>` : ""}
     ${(f.clients || []).length ? `<p class="factlab">Previous direct-response advertisers</p>
@@ -862,12 +880,25 @@ async function unlock() {
       if (!s.weeks && Array.isArray(s.flightWeeks)) s.weeks = s.flightWeeks;
       if (!s.weeksText && typeof s.flightWeeksDisplay === "string") s.weeksText = s.flightWeeksDisplay.trim();
       if (!s.weeksText && typeof s.flightWeeks === "string") s.weeksText = s.flightWeeks.trim();
+      /* the position the card was arranged in, under whatever name it arrives */
+      if (s.sortOrder === undefined) {
+        const k = Object.keys(s).find(x => /^sortorder$/i.test(x.replace(/[^a-z]/gi, "")));
+        if (k) s.sortOrder = s[k];
+      }
       /* the discount may arrive under the sheet's own column name */
       if (s.discount === undefined) {
         const k = Object.keys(s).find(x => /^disc(ount)?(percent)?$/i.test(x.replace(/[^a-z]/gi, "")));
         if (k) s.discount = s[k];
       }
     });
+    /* Show them in the order the card was arranged in. Cards made before that
+       was recorded keep the order their rows arrived in. */
+    if ((card.shows || []).some(s => Number(s.sortOrder) > 0)) {
+      card.shows.forEach((s, i) => {
+        if (!(Number(s.sortOrder) > 0)) s.sortOrder = 1000 + i;
+      });
+      card.shows.sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder));
+    }
     card.editable = false;
     card.id = card.id || card.rateCardId || "";
     card.createdAt = card.createdAt || card.dateCreated;
