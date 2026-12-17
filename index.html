@@ -177,6 +177,8 @@ tfoot td{background:var(--pink-pale);font-weight:600;color:var(--ink-strong);bor
 .per-fmt{font-size:11.5px;color:var(--ink-muted);font-style:italic}
 .factchip.link{text-decoration:none;cursor:pointer}
 .factchip.link:hover{border-color:var(--indigo-mid);background:var(--pink-pale)}
+.rate-retail{font-size:10px;font-weight:600;color:var(--ink-soft,#6b6480);margin-top:3px;white-space:nowrap}
+.rate-retail s{text-decoration-thickness:1px}
 .rate-disc{font-size:10px;font-weight:600;color:var(--ok,#1f7a4d);margin-top:2px;white-space:nowrap}
 .cpm-eff{font-size:10px;font-weight:600;color:var(--ok,#1f7a4d);margin-top:2px;white-space:nowrap}
 .cmp-line b{color:var(--ink-body);font-weight:600;white-space:nowrap}
@@ -331,9 +333,9 @@ td.factcell{padding:0 16px;border-bottom:1px solid var(--line-light);background:
    ───────────────────────────────────────────────────────────── */
 /* Make webhook that RECEIVES the advertiser's approvals and change requests.
    Leave empty and the buttons still work, but nothing is sent. */
-const RESPONSE_URL = "https://hook.us1.make.com/vethygxrcaheajrm3g5foj2isedsgnfp";
+const RESPONSE_URL = "";
 
-const CARD_URL = "https://hook.us1.make.com/7lvrd0sr5rcy96oc6xfolybajaktby45";   /* Make webhook: takes ?code=… and returns that one rate card */
+const CARD_URL = "";   /* Make webhook: takes ?code=… and returns that one rate card */
 
 /* Offerings from the ratecard workbook. A card may send its own list
    as card.offerings; otherwise these are used. */
@@ -603,10 +605,37 @@ const isCustomRow = s => /custom deal/i.test(String(s.offering || ""));
 /* A package can carry its own discount — the name says so, and the card brings
    the figure with it. The saved rate is already net; only a rate worked out
    here needs it taken off. */
-const discOf = s => {
+const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+
+/* What the buy is worth before anything comes off. For a custom deal each
+   component carries its own pre-discount figure, so the retail value is their
+   sum; everything else is impressions x CPM x quantity. */
+const retailOf = s => (s.components || []).length
+  ? r2(s.components.reduce((a, c) =>
+      a + (Number(c.amountBeforeDiscount != null ? c.amountBeforeDiscount : c.amount) || 0), 0))
+  : isCustomRow(s)
+    ? 0
+    : r2((Number(s.downloads) || 0) * (Number(s.cpm) || 0) / 1000 * qtyOf(s));
+
+/* The discount is stated three ways and any of them may be the only one
+   present: in the package name, in its own field, or — when neither reached
+   us — in the arithmetic, where a saved rate below retail says what came off.
+   Deriving it is what keeps the CPM honest on a card whose feed never sent
+   the figure. */
+const statedDisc = s => {
   const m = /(\d+(?:\.\d+)?)\s*%\s*discount/i.exec(String(s.offering || ""));
   const d = m ? Number(m[1]) : Number(s.discount) || 0;
   return Math.min(100, Math.max(0, d));
+};
+const discOf = s => {
+  const stated = statedDisc(s);
+  if (stated > 0) return stated;
+  const retail = retailOf(s), net = Number(s.rate);
+  if (!(retail > 0) || !isFinite(net) || s.rate === "" || s.rate == null) return 0;
+  if (net >= retail - 0.01) return 0;              /* nothing came off */
+  const d = r2((1 - net / retail) * 100);
+  const snapped = Math.abs(d - Math.round(d)) < 0.05 ? Math.round(d) : d;
+  return Math.min(100, Math.max(0, snapped));
 };
 
 /* what a thousand impressions actually costs once the discount is off */
@@ -621,6 +650,28 @@ const grossOf = s => (s.components || []).length
 const rateOf = s => (s.rate !== undefined && s.rate !== null && s.rate !== "")
   ? Number(s.rate)
   : Math.round((grossOf(s) * (1 - discOf(s) / 100)) * 100) / 100;
+
+/* The rate, then what it was before the discount — struck through, so the
+   saving reads at a glance without a second column. */
+/* The same saving, totalled, so the footer agrees with the rows above it. */
+function totalSaveHTML(list, net) {
+  const retail = (list || []).reduce((a, s) =>
+    a + (discOf(s) > 0 ? Math.max(retailOf(s), rateOf(s)) : rateOf(s)), 0);
+  return retail > net + 0.01
+    ? `<div class="rate-retail">Retail <s>${fmtMoney(retail)}</s></div>
+       <div class="rate-disc">You save ${fmtMoney(retail - net)}</div>`
+    : "";
+}
+
+function rateCellHTML(s) {
+  const net = rateOf(s), retail = retailOf(s), d = discOf(s);
+  const worthShowing = d > 0 && retail > net + 0.01;
+  return fmtMoney(net)
+    + (worthShowing
+        ? `<div class="rate-retail">Retail <s>${fmtMoney(retail)}</s></div>
+           <div class="rate-disc">${d}% discount applied</div>`
+        : "");
+}
 
 let CARD = null;
 let LAST_CODE = "";
@@ -735,15 +786,14 @@ function render(card) {
             ? `<div class="cpm-eff">${fmtMoney(effCpm(s))} after ${discOf(s)}%</div>`
             : `<div class="cpm-eff">${fmtMoney(s.cpm)} less ${discOf(s)}%</div>`
           : ""}</td>` : ""}
-      <td class="num rate" data-rate="${s.idx}">${fmtMoney(rateOf(s))}${
-        discOf(s) > 0 ? `<div class="rate-disc">${discOf(s)}% discount applied</div>` : ""}</td>
+      <td class="num rate" data-rate="${s.idx}">${rateCellHTML(s)}</td>
     </tr>
     <tr><td class="factcell" colspan="${showCpm ? 6 : 5}">${decisionHTML(s)}${factPanelHTML(s)}</td></tr>`).join("")}</tbody>
     <tfoot><tr>
       <td>Total</td><td></td><td></td>
       <td class="num">${fmtNum(totalReach)}</td>
       ${showCpm ? `<td></td>` : ""}
-      <td class="num">${fmtMoney(totalRate)}</td>
+      <td class="num">${fmtMoney(totalRate)}${totalSaveHTML(shows, totalRate)}</td>
     </tr></tfoot></table></div>` + respBarHTML();
 
   const noteBox = document.getElementById("note");
@@ -805,15 +855,14 @@ function recalc() {
   const shows = CARD.shows || [];
   shows.forEach(s => {
     const cell = document.querySelector(`[data-rate="${s.idx}"]`);
-    if (cell) cell.innerHTML = fmtMoney(rateOf(s)) +
-      (discOf(s) > 0 ? `<div class="rate-disc">${discOf(s)}% discount applied</div>` : "");
+    if (cell) cell.innerHTML = rateCellHTML(s);
   });
   const totalRate = shows.reduce((a, s) => a + rateOf(s), 0);
   const totalReach = shows.reduce((a, s) => a + (Number(s.downloads) || 0), 0);
   const tf = document.querySelectorAll("tfoot td");
   if (tf.length) {
     tf[2].textContent = fmtNum(totalReach);
-    tf[tf.length - 1].textContent = fmtMoney(totalRate);
+    tf[tf.length - 1].innerHTML = fmtMoney(totalRate) + totalSaveHTML(shows, totalRate);
   }
   const tots = document.querySelectorAll("#totals .tot b");
   if (tots.length === 3) { tots[1].textContent = fmtNum(totalReach); tots[2].textContent = fmtMoney(totalRate); }
