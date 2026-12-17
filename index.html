@@ -333,9 +333,9 @@ td.factcell{padding:0 16px;border-bottom:1px solid var(--line-light);background:
    ───────────────────────────────────────────────────────────── */
 /* Make webhook that RECEIVES the advertiser's approvals and change requests.
    Leave empty and the buttons still work, but nothing is sent. */
-const RESPONSE_URL = "https://hook.us1.make.com/vethygxrcaheajrm3g5foj2isedsgnfp";
+const RESPONSE_URL = "";
 
-const CARD_URL = "https://hook.us1.make.com/7lvrd0sr5rcy96oc6xfolybajaktby45";   /* Make webhook: takes ?code=… and returns that one rate card */
+const CARD_URL = "";   /* Make webhook: takes ?code=… and returns that one rate card */
 
 /* Offerings from the ratecard workbook. A card may send its own list
    as card.offerings; otherwise these are used. */
@@ -594,7 +594,19 @@ function componentsHTML(s) {
 /* rate = downloads × CPM ÷ 1000, the same formula as the ratecard workbook */
 /* A CPM buys one placement, so the rate multiplies by how many are bought —
    the quantity, the same rule the planner prices on. */
-const qtyOf = s => Math.max(1, Number(s.quantity) || 1);
+/* How many spots the row buys. The quantity travels as its own field, but a
+   feed that omits it would silently price the row as a single episode — and a
+   package that names its episode count has already said the number, so the
+   label is a sound second source. */
+const qtyFromLabel = label => {
+  const m = /(\d+)\s*episodes?/i.exec(String(label || ""));
+  return m ? Math.max(1, Number(m[1])) : 0;
+};
+const qtyOf = s => {
+  const stated = Number(s.quantity) || 0;
+  if (stated > 0) return stated;
+  return qtyFromLabel(s.offering) || 1;
+};
 
 /* On a custom deal the row's Quantity is only a summary — the total number of
    placements across formats that may be mid-rolls, DAI and social all at once.
